@@ -1,0 +1,203 @@
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import ReviewDialog from '@/components/features/reviews/ReviewDialog'
+import { Star } from 'lucide-react'
+import { formatDateVN } from '@/lib/utils'
+
+interface StreetTurnRequest {
+  id: string
+  container_numbers?: string[]
+  // container_number removed - use container_numbers array
+  booking_number?: string
+  status: 'PENDING' | 'APPROVED' | 'DECLINED'
+  match_type?: 'INTERNAL' | 'MARKETPLACE'
+  dropoff_org_approval_status?: 'PENDING' | 'APPROVED' | 'DECLINED'
+  created_at: string
+  auto_approved_by_rule_id?: string
+  carrier_organization?: {
+    name: string
+  }
+  partner_organization?: {
+    id: string
+    name: string
+  } | null
+  import_containers?: {
+    container_numbers?: string[]
+    // container_number removed - use container_numbers array
+    booking_number: string
+  }[]
+  auto_approval_rule?: {
+    name: string
+  }
+}
+
+interface RequestHistoryTableProps {
+  requests: StreetTurnRequest[]
+  className?: string
+  currentUserId?: string
+  userReviews?: string[] // Array of request IDs that user has already reviewed
+}
+
+// Status mapping cho requests
+const statusMap = {
+  'PENDING': { text: 'Chờ duyệt Re-use', variant: 'pending-reuse' as const },
+  'APPROVED': { text: 'Đang thực hiện Re-use', variant: 'processing-reuse' as const },
+  'DECLINED': { text: 'Bị từ chối Re-use', variant: 'declined-reuse' as const },
+}
+
+const getStatusBadge = (request: StreetTurnRequest) => {
+  const { status, auto_approved_by_rule_id, match_type, dropoff_org_approval_status } = request
+  const currentStatus = statusMap[status] || { text: status, variant: 'default' as const }
+  
+  // Auto approved
+  if (status === 'APPROVED' && auto_approved_by_rule_id) {
+    return (
+      <div className="flex items-center gap-1">
+        <Badge variant="processing-reuse">Tự động duyệt</Badge>
+        <span className="text-xs">🤖</span>
+      </div>
+    )
+  }
+  
+  // Marketplace requests with partner approval pending
+  if (match_type === 'MARKETPLACE' && dropoff_org_approval_status === 'PENDING') {
+    return <Badge variant="pending-reuse">Chờ đối tác</Badge>
+  }
+  
+  // Marketplace requests with partner declined
+  if (match_type === 'MARKETPLACE' && dropoff_org_approval_status === 'DECLINED') {
+    return <Badge variant="declined-reuse">Đối tác từ chối</Badge>
+  }
+  
+  return <Badge variant={currentStatus.variant}>{currentStatus.text}</Badge>
+}
+
+const formatRequestId = (id: string) => {
+  // Show first 8 characters of ID for display
+  return `req_${id.slice(0, 8)}...`
+}
+
+const getContainerBookingInfo = (request: StreetTurnRequest) => {
+  // Try to get from import_containers first, then fallback to direct fields
+  if (request.import_containers && request.import_containers.length > 0) {
+    const container = request.import_containers[0]
+    const containerNumbers = container.container_numbers?.join(', ') || 'N/A'
+    return `${containerNumbers} / ${container.booking_number}`
+  }
+  
+  // Fallback to direct fields
+  const containerNumbers = request.container_numbers?.join(', ') || 'N/A'
+  if (request.booking_number) {
+    return `${containerNumbers} / ${request.booking_number}`
+  }
+  
+  return containerNumbers
+}
+
+export default function RequestHistoryTable({ requests, className, userReviews = [] }: RequestHistoryTableProps) {
+  // Function to check if a request can be reviewed
+  const canShowReviewButton = (request: StreetTurnRequest) => {
+    return request.match_type === 'MARKETPLACE' && 
+           request.status === 'APPROVED' && 
+           !userReviews.includes(request.id)
+  }
+
+  // Function to get the partner organization ID for review
+  const getPartnerOrgId = (request: StreetTurnRequest) => {
+    return request.partner_organization?.id || ''
+  }
+  if (!requests || requests.length === 0) {
+    return (
+      <div className={`card text-center py-8 ${className}`}>
+        <p className="text-text-secondary">Không có yêu cầu nào được tìm thấy.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className={`card p-0 overflow-hidden ${className}`}>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-border">
+              <th className="table-header">Mã Yêu cầu</th>
+              <th className="table-header">Container / Booking</th>
+              <th className="table-header">Hãng tàu</th>
+              <th className="table-header">Đối tác</th>
+              <th className="table-header">Ngày gửi</th>
+              <th className="table-header w-32">Trạng thái</th>
+              <th className="table-header w-40">Hành động</th>
+            </tr>
+          </thead>
+          <tbody>
+            {requests.map((request) => (
+              <tr key={request.id} className="table-row">
+                <td className="table-cell">
+                  <code className="text-sm bg-gray-100 px-2 py-1 rounded">
+                    {formatRequestId(request.id)}
+                  </code>
+                </td>
+                <td className="table-cell">
+                  <span className="font-medium">
+                    {getContainerBookingInfo(request)}
+                  </span>
+                </td>
+                <td className="table-cell">
+                  {request.carrier_organization?.name || 'N/A'}
+                </td>
+                <td className="table-cell">
+                  {request.match_type === 'MARKETPLACE' && request.partner_organization ? (
+                    <div className="flex flex-col">
+                      <span className="text-sm font-medium">{request.partner_organization.name}</span>
+                      <Badge variant="secondary" className="text-xs w-fit">
+                        Marketplace
+                      </Badge>
+                    </div>
+                  ) : (
+                    <span className="text-text-secondary text-sm">Nội bộ</span>
+                  )}
+                </td>
+                <td className="table-cell">
+                  {formatDateVN(request.created_at)}
+                </td>
+                <td className="table-cell w-32">
+                  <div className="whitespace-nowrap">
+                    {getStatusBadge(request)}
+                  </div>
+                </td>
+                <td className="table-cell w-40">
+                  <div className="flex space-x-2">
+                    <button className="text-primary hover:text-primary-dark text-sm font-medium transition-colors">
+                      Xem chi tiết
+                    </button>
+                    {request.status === 'PENDING' && (
+                      <button className="text-danger hover:text-red-600 text-sm font-medium transition-colors">
+                        Hủy yêu cầu
+                      </button>
+                    )}
+                    {canShowReviewButton(request) && request.partner_organization && (
+                      <ReviewDialog
+                        requestId={request.id}
+                        revieweeOrgId={getPartnerOrgId(request)}
+                        revieweeOrgName={request.partner_organization.name}
+                      >
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-xs"
+                        >
+                          <Star className="w-3 h-3 mr-1" />
+                          Đánh giá đối tác
+                        </Button>
+                      </ReviewDialog>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
