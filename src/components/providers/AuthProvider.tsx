@@ -1,14 +1,14 @@
 'use client'
 
 import React, { createContext, useContext, ReactNode } from 'react'
-import { useEDepotAuth, type UseEDepotAuthReturn } from '@/hooks/useEDepotAuth'
+import { useEDepotAuthNavigation, type UseEDepotAuthReturn } from '@/hooks/useEDepotAuthNavigation'
 
 // Create the auth context
 const AuthContext = createContext<UseEDepotAuthReturn | undefined>(undefined)
 
 // Auth provider component
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const auth = useEDepotAuth()
+  const auth = useEDepotAuthNavigation()
 
   return (
     <AuthContext.Provider value={auth}>

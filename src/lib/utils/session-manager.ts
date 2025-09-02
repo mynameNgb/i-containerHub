@@ -1,6 +1,11 @@
 'use client'
 
-import type { AuthUser } from '@/hooks/useEDepotAuth'
+interface AuthUser {
+  id: string
+  email?: string
+  fullName?: string
+  [key: string]: any
+}
 
 interface SessionData {
   user: AuthUser | null

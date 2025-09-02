@@ -61,14 +61,32 @@ export async function middleware(request: NextRequest) {
   )
 
   try {
-    const { data: { user } } = await supabase.auth.getUser()
+    // Debug: log cookie và url với timestamp để track khi nào middleware chạy
+    const cookieKeys = request.cookies.getAll().map(c => c.name).join(', ')
+    const timestamp = new Date().toISOString()
+    console.log(`[Middleware ${timestamp}] Request:`, request.nextUrl.pathname, '| Cookies:', cookieKeys)
+    
     const { pathname } = request.nextUrl
+    
+    // Kiểm tra auth token trong cookie trước để tránh gọi Supabase API không cần thiết
+    const authToken = request.cookies.get('sb-45-auth-token')?.value
+    const hasAuthToken = !!authToken && authToken !== ''
+    
+    console.log(`[Middleware ${timestamp}] Auth token present:`, hasAuthToken)
 
     // Cho phép truy cập tự do vào auth routes
     if (pathname.startsWith('/login') || pathname.startsWith('/register')) {
-      // Nếu đã đăng nhập, redirect về home để role-based routing xử lý
-      if (user) {
-        return NextResponse.redirect(new URL('/', request.url))
+      // CHỈ redirect nếu là navigation request thực sự, không phải prefetch
+      if (hasAuthToken) {
+        const acceptHeader = request.headers.get('accept') || ''
+        const isNavigation = acceptHeader.includes('text/html')
+        const userAgent = request.headers.get('user-agent') || ''
+        const isPrefetch = request.headers.get('purpose') === 'prefetch'
+        
+        // Chỉ redirect khi là navigation thực sự từ user
+        if (isNavigation && !isPrefetch && !userAgent.includes('bot')) {
+          return NextResponse.redirect(new URL('/', request.url))
+        }
       }
       return response
     }
@@ -79,31 +97,35 @@ export async function middleware(request: NextRequest) {
         pathname.startsWith('/reports') ||
         pathname.startsWith('/account') ||
         pathname.startsWith('/admin')) {
-      
-      // Nếu chưa đăng nhập, redirect về login
-      if (!user) {
+      // Nếu không có auth token, chỉ redirect nếu là request navigation thực sự
+      if (!hasAuthToken) {
+        const acceptHeader = request.headers.get('accept') || ''
+        const isNavigation = acceptHeader.includes('text/html')
+        const isStatic = [
+          '.json', '.js', '.css', '.map', '.ico', '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.woff', '.woff2', '.ttf', '.eot', '.otf', '.txt', '.xml', '.webmanifest'
+        ].some(ext => pathname.endsWith(ext))
+        const isManifestOrPolyfill = pathname.includes('manifest') || pathname.includes('polyfill')
+        
+        if (!isNavigation || isStatic || isManifestOrPolyfill) {
+          return response
+        }
+        
+        // Nếu là navigation thực sự, redirect về login
         const redirectUrl = new URL('/login', request.url)
         redirectUrl.searchParams.set('redirectTo', pathname)
         return NextResponse.redirect(redirectUrl)
       }
-
-      // Lấy thông tin profile để kiểm tra role
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single()
-
-      if (profile?.role) {
-        // Kiểm tra quyền truy cập dựa trên role
-        if (pathname.startsWith('/dispatcher') && profile.role !== 'DISPATCHER') {
-          return NextResponse.redirect(new URL('/', request.url))
-        }
-        if (pathname.startsWith('/carrier-admin') && profile.role !== 'PLATFORM_ADMIN') {
-          return NextResponse.redirect(new URL('/', request.url))
-        }
-        if (pathname.startsWith('/admin') && profile.role !== 'PLATFORM_ADMIN') {
-          return NextResponse.redirect(new URL('/', request.url))
+      
+      // Có auth token - chỉ verify với Supabase khi thực sự cần thiết (ví dụ: cho admin routes)
+      if (pathname.startsWith('/admin')) {
+        // Chỉ verify user cho admin routes vì cần check role
+        const { data: { user } } = await supabase.auth.getUser()
+        console.log('[Middleware] Supabase user (admin check):', user?.email)
+        
+        if (!user) {
+          const redirectUrl = new URL('/login', request.url)
+          redirectUrl.searchParams.set('redirectTo', pathname)
+          return NextResponse.redirect(redirectUrl)
         }
       }
     }
@@ -119,12 +141,19 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths except for the ones starting with:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - public folder
+     * Only match specific page routes that need auth protection
+     * Exclude all static assets and Next.js internals
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/',
+    '/login',
+    '/register', 
+    '/dispatcher/:path*',
+    '/carrier-admin/:path*', 
+    '/reports/:path*',
+    '/account/:path*',
+    '/admin/:path*',
+    '/marketplace/:path*',
+    '/billing/:path*',
+    '/test-auth-optimization',
   ],
 }

@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, Suspense } from 'react'
 import { useRouter } from 'next/navigation'
+import { useAuth } from '@/components/providers/AuthProvider'
 import { DispatcherDashboardWrapper } from '@/components/features/dispatcher/DispatcherDashboardWrapper'
 import { TabsContent } from '@/components/ui/tabs'
 import { SuggestionLeaderboard } from '@/components/features/dispatcher/dashboard/SuggestionLeaderboard'
@@ -10,7 +11,7 @@ import { FullPickupOrdersTable } from '@/components/features/dispatcher/dashboar
 
 import { PageHeader } from '@/components/features/dispatcher/dashboard/PageHeader'
 import { createClient } from '@/lib/supabase/client'
-import { LtaLoadingInline } from '@/components/ui/ltaloading'
+import { LtaLoadingInline, LtaLoadingFullscreen } from '@/components/ui/ltaloading'
 import { Plus } from 'lucide-react'
 import CreateContainerDialog from '@/components/features/dispatcher/CreateContainerDialog'
 import CreateBookingDialog from '@/components/features/dispatcher/CreateBookingDialog'
@@ -42,9 +43,19 @@ interface MatchSuggestion {
   estimated_co2_saving_kg: number
 }
 
+// Main dispatcher page wrapped in Suspense
 export default function DispatcherPage() {
+  return (
+    <Suspense fallback={<LtaLoadingFullscreen text="Đang tải bảng điều phối..." />}>
+      <DispatcherPageContent />
+    </Suspense>
+  )
+}
+
+function DispatcherPageContent() {
   const router = useRouter()
   const { toast } = useToast()
+  const { user } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = useState<DashboardData | null>(null)
@@ -195,8 +206,10 @@ export default function DispatcherPage() {
   const paginatedExportBookings = getPaginatedExportBookings()
 
   useEffect(() => {
-    loadDashboardData()
-  }, [])
+    if (user) {
+      loadDashboardData()
+    }
+  }, [user])
 
   // Reset page to 1 when filters change (except page and pageSize changes)
   useEffect(() => {
@@ -215,30 +228,38 @@ export default function DispatcherPage() {
 
   const loadDashboardData = async () => {
     try {
+      console.log('🔄 DispatcherPage: Starting loadDashboardData')
       setLoading(true)
       setError(null)
-      const supabase = createClient()
       
-      // Check authentication
-      const { data: { user } } = await supabase.auth.getUser()
+      // Use user from auth context instead of calling supabase.auth.getUser()
       if (!user) {
+        console.log('❌ DispatcherPage: No user in context, redirecting to login')
         router.push('/login')
         return
       }
+      console.log('✅ DispatcherPage: User from context:', user.email)
 
+      const supabase = createClient()
+      
       // Get user profile
+      console.log('🔄 DispatcherPage: Getting user profile...')
       const { data: profile } = await supabase
         .from('profiles')
         .select('organization_id, role')
         .eq('id', user.id)
         .single()
 
+      console.log('✅ DispatcherPage: Profile data:', profile)
+
       if (!profile?.organization_id) {
+        console.log('❌ DispatcherPage: No organization found')
         setError('Không tìm thấy thông tin tổ chức')
         return
       }
 
       if (profile.role !== 'DISPATCHER') {
+        console.log('❌ DispatcherPage: Wrong role:', profile.role)
         if (profile.role === 'PLATFORM_ADMIN') {
           router.push('/carrier-admin')
           return
@@ -251,9 +272,11 @@ export default function DispatcherPage() {
         }
       }
 
+      console.log('✅ DispatcherPage: Role check passed, org_id:', profile.organization_id)
       setUserOrgId(profile.organization_id)
 
       // Load data in parallel
+      console.log('🔄 DispatcherPage: Loading data in parallel...')
       const [
         importContainersResult,
         exportBookingsResult,
@@ -318,18 +341,24 @@ export default function DispatcherPage() {
           .eq('status', 'APPROVED')
       ])
 
+      console.log('✅ DispatcherPage: Parallel data loading completed')
+      console.log('📊 Import containers result:', importContainersResult.error || `${importContainersResult.data?.length} items`)
+      console.log('📊 Export bookings result:', exportBookingsResult.error || `${exportBookingsResult.data?.length} items`) 
+      console.log('📊 Shipping lines result:', shippingLinesResult.error || `${shippingLinesResult.data?.length} items`)
+      console.log('📊 Street turns result:', streetTurnsResult.error || `${streetTurnsResult.data?.length} items`)
+
       if (importContainersResult.error) {
-        console.error('Error loading import containers:', importContainersResult.error)
+        console.error('❌ Error loading import containers:', importContainersResult.error)
         throw new Error('Lỗi tải dữ liệu container')
       }
 
       if (exportBookingsResult.error) {
-        console.error('Error loading export bookings:', exportBookingsResult.error)
+        console.error('❌ Error loading export bookings:', exportBookingsResult.error)
         throw new Error('Lỗi tải dữ liệu booking')
       }
 
       if (shippingLinesResult.error) {
-        console.error('Error loading shipping lines:', shippingLinesResult.error)
+        console.error('❌ Error loading shipping lines:', shippingLinesResult.error)
         throw new Error('Lỗi tải dữ liệu hãng tàu')
       }
 
@@ -367,13 +396,16 @@ export default function DispatcherPage() {
       setData(dashboardData)
 
       // Generate match suggestions using client-side algorithm
+      console.log('🔄 DispatcherPage: Generating match suggestions...')
       const suggestions = generateMatchSuggestions(transformedImportContainers, transformedExportBookings)
       setMatchSuggestions(suggestions)
+      console.log('✅ DispatcherPage: Data loading completed successfully!')
 
     } catch (error) {
-      console.error('Error loading dashboard data:', error)
+      console.error('❌ DispatcherPage: Error loading dashboard data:', error)
       setError(error instanceof Error ? error.message : 'Có lỗi xảy ra khi tải dữ liệu')
     } finally {
+      console.log('🏁 DispatcherPage: Setting loading to false')
       setLoading(false)
     }
   }
